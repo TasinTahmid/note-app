@@ -9,7 +9,7 @@ The full specification is in [docs/PROJECT_SPEC.md](docs/PROJECT_SPEC.md).
 - [x] **Phase 3:** Async export: LocalStack, `POST /api/exports` with Idempotency-Key, worker with heartbeat, streaming CSV to S3, graceful release, simulation knob, export UI
 - [x] **Phase 4:** Sweeper + retry/failed handling + seed script + health-loop script
 - [x] **Phase 5:** Dockerfiles review + ECS task definition templates + GitHub Actions workflows
-- [ ] **Phase 6:** README with architecture, AWS checklist, IAM, lifecycle rules, settings explanation and the full test plan
+- [x] **Phase 6:** README with architecture, AWS checklist, IAM, lifecycle rules, settings explanation and the full test plan
 
 ## Phase 1 notes
 
@@ -194,6 +194,23 @@ and the success and failure paths of `migrate.sh` against a fake `aws` command.
 - `<DOCKERHUB_SECRET_ARN>`, `<DATABASE_URL_SECRET_ARN>` and `<S3_BUCKET>` are extra placeholders. All values come from GitHub variables, so nothing is hard-coded.
 - The workflows also run when their own task definition or workflow file changes, and can be started by hand.
 - The deploy job is skipped until the variable `ECS_CLUSTER` is set, so pushing to `main` does not fail before the AWS setup.
+
+## Phase 6 notes
+
+### What was built
+
+- `README.md`: architecture, local setup, AWS checklist, IAM policies, lifecycle rules, service settings with reasons, test plan and edge cases.
+
+### What was checked
+
+- Every JSON block parses, every internal link works, and the commands that render the task definitions run.
+- A worker killed without SIGTERM: another worker took the job over in real time, within the documented 300 seconds.
+- A Node process without a SIGTERM handler keeps running in a container, as the negative test says.
+- **Not checked:** the AWS steps, IAM policies and test plan on a real AWS account.
+
+### Next
+
+The code is complete. What is left is manual: create the AWS resources from the checklist in the README, then run the test plan.
 
 ## Approved changes to the spec
 
