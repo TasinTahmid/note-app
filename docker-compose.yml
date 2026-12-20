@@ -1,0 +1,55 @@
+# LOCAL ONLY. On AWS this is replaced by ECS services, RDS and the ALB.
+name: notes-app
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: notes
+      POSTGRES_PASSWORD: notes # local-only password
+      POSTGRES_DB: notes
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U notes -d notes"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  # One-shot: applies migrations and exits. In CI/CD this is a one-off ECS task.
+  migrate:
+    image: notes-api:local
+    build: &api-build
+      context: ./api
+      args:
+        APP_VERSION: ${APP_VERSION:-local}
+    platform: linux/amd64
+    command: ["npx", "prisma", "migrate", "deploy"]
+    environment:
+      DATABASE_URL: &database-url postgresql://notes:notes@postgres:5432/notes
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    image: notes-api:local
+    build: *api-build
+    platform: linux/amd64
+    command: ["node", "src/server.js"]
+    environment:
+      PORT: "4000"
+      DATABASE_URL: *database-url
+    ports:
+      - "4000:4000" # direct access for Phase 1; nginx on 8080 arrives in Phase 2
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    stop_grace_period: 30s # same as the ECS stopTimeout for the api
+
+volumes:
+  postgres-data:
