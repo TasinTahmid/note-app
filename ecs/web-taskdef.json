@@ -1,0 +1,56 @@
+{
+  "family": "notes-web",
+  "requiresCompatibilities": [
+    "FARGATE"
+  ],
+  "networkMode": "awsvpc",
+  "cpu": "512",
+  "memory": "1024",
+  "runtimePlatform": {
+    "cpuArchitecture": "X86_64",
+    "operatingSystemFamily": "LINUX"
+  },
+  "executionRoleArn": "arn:aws:iam::<ACCOUNT_ID>:role/notes-execution-role",
+  "taskRoleArn": "arn:aws:iam::<ACCOUNT_ID>:role/notes-web-task-role",
+  "containerDefinitions": [
+    {
+      "name": "web",
+      "image": "docker.io/<DOCKERHUB_USER>/notes-web:<IMAGE_TAG>",
+      "repositoryCredentials": {
+        "credentialsParameter": "<DOCKERHUB_SECRET_ARN>"
+      },
+      "essential": true,
+      "portMappings": [
+        {
+          "name": "web",
+          "containerPort": 3000,
+          "protocol": "tcp",
+          "appProtocol": "http"
+        }
+      ],
+      "environment": [
+        {
+          "name": "HOSTNAME",
+          "value": "0.0.0.0"
+        },
+        {
+          "name": "PORT",
+          "value": "3000"
+        },
+        {
+          "name": "API_INTERNAL_URL",
+          "value": "http://api:4000"
+        }
+      ],
+      "stopTimeout": 30,
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/notes-web",
+          "awslogs-region": "<REGION>",
+          "awslogs-stream-prefix": "web"
+        }
+      }
+    }
+  ]
+}

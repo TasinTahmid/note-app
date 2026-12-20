@@ -1,0 +1,62 @@
+{
+  "family": "notes-worker",
+  "requiresCompatibilities": [
+    "FARGATE"
+  ],
+  "networkMode": "awsvpc",
+  "cpu": "512",
+  "memory": "1024",
+  "runtimePlatform": {
+    "cpuArchitecture": "X86_64",
+    "operatingSystemFamily": "LINUX"
+  },
+  "executionRoleArn": "arn:aws:iam::<ACCOUNT_ID>:role/notes-execution-role",
+  "taskRoleArn": "arn:aws:iam::<ACCOUNT_ID>:role/notes-worker-task-role",
+  "containerDefinitions": [
+    {
+      "name": "worker",
+      "image": "docker.io/<DOCKERHUB_USER>/notes-api:<IMAGE_TAG>",
+      "repositoryCredentials": {
+        "credentialsParameter": "<DOCKERHUB_SECRET_ARN>"
+      },
+      "essential": true,
+      "command": [
+        "node",
+        "src/worker.js"
+      ],
+      "environment": [
+        {
+          "name": "AWS_REGION",
+          "value": "<REGION>"
+        },
+        {
+          "name": "SQS_QUEUE_URL",
+          "value": "https://sqs.<REGION>.amazonaws.com/<ACCOUNT_ID>/notes-exports"
+        },
+        {
+          "name": "S3_BUCKET",
+          "value": "<S3_BUCKET>"
+        },
+        {
+          "name": "EXPORT_ROW_DELAY_MS",
+          "value": "100"
+        }
+      ],
+      "secrets": [
+        {
+          "name": "DATABASE_URL",
+          "valueFrom": "<DATABASE_URL_SECRET_ARN>"
+        }
+      ],
+      "stopTimeout": 120,
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/notes-worker",
+          "awslogs-region": "<REGION>",
+          "awslogs-stream-prefix": "worker"
+        }
+      }
+    }
+  ]
+}

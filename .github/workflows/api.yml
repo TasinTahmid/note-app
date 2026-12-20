@@ -1,0 +1,120 @@
+# Builds the api image, migrates the database, then deploys the api AND the worker.
+# Both services run the same image with a different command.
+name: Deploy api and worker
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "api/**"
+      - "ecs/api-taskdef.json"
+      - "ecs/worker-taskdef.json"
+      - ".github/workflows/api.yml"
+  # Manual run, for example to redeploy during a zero-downtime test.
+  workflow_dispatch:
+
+# One deploy at a time. A running deploy is never cancelled halfway.
+concurrency:
+  group: deploy-api
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write # lets the job request an OIDC token, so no AWS keys are stored
+
+jobs:
+  deploy:
+    # Skipped until the AWS resources exist and the repository variables are set.
+    if: vars.ECS_CLUSTER != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      REGION: ${{ vars.AWS_REGION }}
+      S3_BUCKET: ${{ vars.S3_BUCKET }}
+      DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_SECRET_ARN: ${{ vars.DOCKERHUB_SECRET_ARN }}
+      DATABASE_URL_SECRET_ARN: ${{ vars.DATABASE_URL_SECRET_ARN }}
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Short commit SHA
+        id: version
+        run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push the image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./api
+          platforms: linux/amd64
+          push: true
+          build-args: APP_VERSION=${{ steps.version.outputs.short }}
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/notes-api:${{ github.sha }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/notes-api:latest
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+
+      - name: Get AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Fill in the task definition templates
+        run: |
+          bash ecs/render.sh ecs/api-taskdef.json > "$RUNNER_TEMP/api.json"
+          bash ecs/render.sh ecs/worker-taskdef.json > "$RUNNER_TEMP/worker.json"
+
+      - name: Set the new image (api)
+        id: api
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: ${{ runner.temp }}/api.json
+          container-name: api
+          image: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/notes-api:${{ github.sha }}
+
+      - name: Set the new image (worker)
+        id: worker
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: ${{ runner.temp }}/worker.json
+          container-name: worker
+          image: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/notes-api:${{ github.sha }}
+
+      # Runs before the deploy, while the OLD code is still serving. So every
+      # migration must also work with the old code: add things, never rename or
+      # remove something that is still in use.
+      - name: Migrate the database
+        env:
+          TASK_DEFINITION: ${{ steps.api.outputs.task-definition }}
+          CLUSTER: ${{ vars.ECS_CLUSTER }}
+          SUBNETS: ${{ vars.ECS_SUBNETS }}
+          SECURITY_GROUPS: ${{ vars.ECS_API_SECURITY_GROUPS }}
+        run: bash ecs/migrate.sh
+
+      - name: Deploy api
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.api.outputs.task-definition }}
+          cluster: ${{ vars.ECS_CLUSTER }}
+          service: ${{ vars.ECS_API_SERVICE }}
+          wait-for-service-stability: true
+
+      # A running export is released by the old worker and restarted by the new one.
+      - name: Deploy worker
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.worker.outputs.task-definition }}
+          cluster: ${{ vars.ECS_CLUSTER }}
+          service: ${{ vars.ECS_WORKER_SERVICE }}
+          wait-for-service-stability: true

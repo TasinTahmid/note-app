@@ -1,0 +1,70 @@
+{
+  "family": "notes-api",
+  "requiresCompatibilities": [
+    "FARGATE"
+  ],
+  "networkMode": "awsvpc",
+  "cpu": "256",
+  "memory": "512",
+  "runtimePlatform": {
+    "cpuArchitecture": "X86_64",
+    "operatingSystemFamily": "LINUX"
+  },
+  "executionRoleArn": "arn:aws:iam::<ACCOUNT_ID>:role/notes-execution-role",
+  "taskRoleArn": "arn:aws:iam::<ACCOUNT_ID>:role/notes-api-task-role",
+  "containerDefinitions": [
+    {
+      "name": "api",
+      "image": "docker.io/<DOCKERHUB_USER>/notes-api:<IMAGE_TAG>",
+      "repositoryCredentials": {
+        "credentialsParameter": "<DOCKERHUB_SECRET_ARN>"
+      },
+      "essential": true,
+      "command": [
+        "node",
+        "src/server.js"
+      ],
+      "portMappings": [
+        {
+          "name": "api",
+          "containerPort": 4000,
+          "protocol": "tcp",
+          "appProtocol": "http"
+        }
+      ],
+      "environment": [
+        {
+          "name": "PORT",
+          "value": "4000"
+        },
+        {
+          "name": "AWS_REGION",
+          "value": "<REGION>"
+        },
+        {
+          "name": "SQS_QUEUE_URL",
+          "value": "https://sqs.<REGION>.amazonaws.com/<ACCOUNT_ID>/notes-exports"
+        },
+        {
+          "name": "S3_BUCKET",
+          "value": "<S3_BUCKET>"
+        }
+      ],
+      "secrets": [
+        {
+          "name": "DATABASE_URL",
+          "valueFrom": "<DATABASE_URL_SECRET_ARN>"
+        }
+      ],
+      "stopTimeout": 30,
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/notes-api",
+          "awslogs-region": "<REGION>",
+          "awslogs-stream-prefix": "api"
+        }
+      }
+    }
+  ]
+}

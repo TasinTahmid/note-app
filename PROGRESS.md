@@ -8,7 +8,7 @@ The full specification is in [docs/PROJECT_SPEC.md](docs/PROJECT_SPEC.md).
 - [x] **Phase 2:** Next.js frontend (SSR list, add, delete, /healthz, footer versions, ChunkLoadError reload) + nginx proxy in compose
 - [x] **Phase 3:** Async export: LocalStack, `POST /api/exports` with Idempotency-Key, worker with heartbeat, streaming CSV to S3, graceful release, simulation knob, export UI
 - [x] **Phase 4:** Sweeper + retry/failed handling + seed script + health-loop script
-- [ ] **Phase 5:** Dockerfiles review + ECS task definition templates + GitHub Actions workflows
+- [x] **Phase 5:** Dockerfiles review + ECS task definition templates + GitHub Actions workflows
 - [ ] **Phase 6:** README with architecture, AWS checklist, IAM, lifecycle rules, settings explanation and the full test plan
 
 ## Phase 1 notes
@@ -169,6 +169,31 @@ Tested on 2026-12-20: a lost message, a dead worker, a job without attempts left
 ### Known limits
 
 - `npm audit` reports 4 high findings in `api`, all inside the Prisma command line tool. That tool does not handle user requests. The fix is Prisma 7, a breaking change, so it was not applied.
+
+## Phase 5 notes
+
+### What was built
+
+- Task definition templates for web, api and worker in `ecs/`.
+- `.github/workflows/web.yml` and `api.yml`. The second one migrates the database, then deploys the api and the worker.
+- Dockerfile review: both pass `docker build --check`, so nothing changed apart from Node 24 and the web keep-alive.
+
+### Test commands (Git Bash, from the project root)
+
+```bash
+docker run --rm -v "/$(pwd -W):/repo:ro" -w //repo rhysd/actionlint:latest
+```
+
+Tested on 2026-12-20: workflow lint, shell script lint, AWS CLI parameter validation of all three task definitions,
+and the success and failure paths of `migrate.sh` against a fake `aws` command.
+**Not tested:** the workflows and task definitions on real GitHub and AWS, because those resources do not exist yet.
+
+### Decisions
+
+- Two small scripts were added to the folder structure: `ecs/render.sh` fills in the placeholders, and `ecs/migrate.sh` runs the migration task.
+- `<DOCKERHUB_SECRET_ARN>`, `<DATABASE_URL_SECRET_ARN>` and `<S3_BUCKET>` are extra placeholders. All values come from GitHub variables, so nothing is hard-coded.
+- The workflows also run when their own task definition or workflow file changes, and can be started by hand.
+- The deploy job is skipped until the variable `ECS_CLUSTER` is set, so pushing to `main` does not fail before the AWS setup.
 
 ## Approved changes to the spec
 

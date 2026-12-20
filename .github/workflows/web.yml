@@ -1,0 +1,88 @@
+# Builds the web image and deploys it to ECS without downtime.
+name: Deploy web
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "ecs/web-taskdef.json"
+      - ".github/workflows/web.yml"
+  # Manual run, for example to redeploy during a zero-downtime test.
+  workflow_dispatch:
+
+# One deploy at a time. A running deploy is never cancelled halfway.
+concurrency:
+  group: deploy-web
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write # lets the job request an OIDC token, so no AWS keys are stored
+
+jobs:
+  deploy:
+    # Skipped until the AWS resources exist and the repository variables are set.
+    if: vars.ECS_CLUSTER != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      REGION: ${{ vars.AWS_REGION }}
+      DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_SECRET_ARN: ${{ vars.DOCKERHUB_SECRET_ARN }}
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Short commit SHA
+        id: version
+        run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push the image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./web
+          platforms: linux/amd64
+          push: true
+          build-args: APP_VERSION=${{ steps.version.outputs.short }}
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/notes-web:${{ github.sha }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/notes-web:latest
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
+
+      - name: Get AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Fill in the task definition template
+        run: bash ecs/render.sh ecs/web-taskdef.json > "$RUNNER_TEMP/web.json"
+
+      - name: Set the new image
+        id: web
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: ${{ runner.temp }}/web.json
+          container-name: web
+          image: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/notes-web:${{ github.sha }}
+
+      # Waits until the new tasks are healthy and the old ones are gone. Fails if
+      # the circuit breaker rolled the deployment back.
+      - name: Deploy web
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.web.outputs.task-definition }}
+          cluster: ${{ vars.ECS_CLUSTER }}
+          service: ${{ vars.ECS_WEB_SERVICE }}
+          wait-for-service-stability: true
