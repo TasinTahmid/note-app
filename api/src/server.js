@@ -3,6 +3,7 @@ import express from 'express';
 import { config } from './lib/config.js';
 import { logger } from './lib/logger.js';
 import { prisma } from './lib/db.js';
+import { closeHttpServer, onShutdown } from './lib/shutdown.js';
 import { healthRouter } from './routes/health.js';
 import { notesRouter } from './routes/notes.js';
 
@@ -71,38 +72,10 @@ const server = app.listen(config.port, (err) => {
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;
 
-// Graceful shutdown: ECS sends SIGTERM, waits stopTimeout, then sends SIGKILL.
-let shuttingDown = false;
-
-function shutdown(signal) {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  logger.info(`${signal} received, shutting down`);
-
-  // Safety net in case a request never finishes.
-  setTimeout(() => {
-    logger.error('shutdown timed out, forcing exit');
-    process.exit(1);
-  }, SHUTDOWN_TIMEOUT_MS).unref();
-
-  // close() refuses new connections and drops the ones that are idle right now.
-  // A busy connection becomes idle after its response, and keep-alive would then
-  // hold it open for 65s, so keep sweeping until none are left.
-  const sweep = setInterval(() => server.closeIdleConnections(), 250);
-
-  server.close(async () => {
-    clearInterval(sweep);
-    logger.info('all requests finished, http server closed');
-    try {
-      await prisma.$disconnect();
-      logger.info('database disconnected, exiting');
-      process.exit(0);
-    } catch (err) {
-      logger.error('error while disconnecting the database', { err });
-      process.exit(1);
-    }
-  });
-}
-
-process.on('SIGTERM', () => shutdown('SIGTERM'));
-process.on('SIGINT', () => shutdown('SIGINT'));
+// Graceful shutdown: finish in-flight requests, then release the database.
+onShutdown(async () => {
+  await closeHttpServer(server);
+  logger.info('all requests finished, http server closed');
+  await prisma.$disconnect();
+  logger.info('database disconnected');
+}, SHUTDOWN_TIMEOUT_MS);

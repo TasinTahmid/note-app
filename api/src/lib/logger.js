@@ -7,6 +7,7 @@ function write(level, msg, fields = {}) {
   const line = {
     time: new Date().toISOString(),
     level,
+    service: config.serviceName,
     version: config.appVersion,
     msg,
     ...fields,

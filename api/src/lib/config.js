@@ -2,7 +2,12 @@
 // startup. A task with bad config exits immediately, so ECS never sends traffic
 // to it and the deployment circuit breaker can roll back.
 
+import path from 'node:path';
+
 const errors = [];
+
+// The api and the worker share this code, so the entrypoint tells them apart.
+const serviceName = path.basename(process.argv[1] ?? '') === 'worker.js' ? 'worker' : 'api';
 
 function required(name) {
   const value = process.env[name];
@@ -21,6 +26,7 @@ function integer(name, defaultValue) {
 }
 
 export const config = Object.freeze({
+  serviceName,
   port: integer('PORT', 4000),
   databaseUrl: required('DATABASE_URL'),
   // Baked into the image at build time (see Dockerfile).
@@ -33,6 +39,7 @@ if (errors.length > 0) {
     JSON.stringify({
       time: new Date().toISOString(),
       level: 'error',
+      service: serviceName,
       version: process.env.APP_VERSION || 'dev',
       msg: 'invalid configuration',
       errors,

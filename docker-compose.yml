@@ -39,8 +39,6 @@ services:
     environment:
       PORT: "4000"
       DATABASE_URL: *database-url
-    ports:
-      - "4000:4000" # direct access for Phase 1; nginx on 8080 arrives in Phase 2
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -50,6 +48,39 @@ services:
       timeout: 3s
       retries: 5
     stop_grace_period: 30s # same as the ECS stopTimeout for the api
+
+  web:
+    image: notes-web:local
+    build:
+      context: ./web
+      args:
+        APP_VERSION: ${APP_VERSION:-local}
+    platform: linux/amd64
+    environment:
+      # Server-side calls only. On ECS this is the Service Connect name of the api.
+      API_INTERNAL_URL: http://api:4000
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    stop_grace_period: 30s # same as the ECS stopTimeout for the web
+
+  # Plays the role of the AWS ALB: the only entry point from the browser.
+  proxy:
+    image: nginx:stable-alpine
+    volumes:
+      - ./proxy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "8080:80"
+    depends_on:
+      web:
+        condition: service_healthy
+      api:
+        condition: service_healthy
 
 volumes:
   postgres-data:
