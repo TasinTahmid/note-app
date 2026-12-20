@@ -6,7 +6,7 @@ The full specification is in [docs/PROJECT_SPEC.md](docs/PROJECT_SPEC.md).
 
 - [x] **Phase 1:** Scaffold + Express api (notes CRUD, health, graceful shutdown, keepAlive settings) + Prisma + Postgres + migrate service in compose
 - [x] **Phase 2:** Next.js frontend (SSR list, add, delete, /healthz, footer versions, ChunkLoadError reload) + nginx proxy in compose
-- [ ] **Phase 3:** Async export: LocalStack, `POST /api/exports` with Idempotency-Key, worker with heartbeat, streaming CSV to S3, graceful release, simulation knob, export UI
+- [x] **Phase 3:** Async export: LocalStack, `POST /api/exports` with Idempotency-Key, worker with heartbeat, streaming CSV to S3, graceful release, simulation knob, export UI
 - [ ] **Phase 4:** Sweeper + retry/failed handling + seed script + health-loop script
 - [ ] **Phase 5:** Dockerfiles review + ECS task definition templates + GitHub Actions workflows
 - [ ] **Phase 6:** README with architecture, AWS checklist, IAM, lifecycle rules, settings explanation and the full test plan
@@ -85,21 +85,67 @@ Also tested: the page while the api is down, replacing the web container behind 
 - TypeScript stays on 5.x. Version 7 is new and was not tried with Next.js.
 - Next.js exits with code 143 after a graceful SIGTERM. That is normal: 128 + 15 (SIGTERM).
 
-## Proposed changes to the spec (not approved yet)
+## Phase 3 notes
 
-Found while reviewing the spec. Until they are approved, the spec applies as written.
+### What was built
 
-| Phase | Problem | Proposed change |
+- LocalStack 4.12 in compose. `scripts/localstack-init.sh` creates the queue, the dead-letter queue and the bucket.
+- `ExportJob` model and migration, and the three `/api/exports` endpoints with `Idempotency-Key`.
+- `api/src/worker.js`: long polling, job claim, heartbeat every 60 s, retries, and release on SIGTERM.
+- `api/src/jobs/exportCsv.js`: streams notes in batches of 500 through `csv-stringify` into a multipart S3 upload.
+- Export panel in the web app: status polling, download, "Try again", and tracking that survives a page refresh.
+
+### Test commands (PowerShell)
+
+```powershell
+docker compose up --build -d
+docker compose exec api node scripts/seed.js 1200   # added in Phase 4
+docker compose logs -f worker
+```
+
+Open http://localhost:8080 and click Export. It takes about 2 minutes. While the page shows "Preparing…", run in a second terminal:
+
+```powershell
+docker compose restart worker
+```
+
+The logs should show "SIGTERM received", "upload aborted", "job released", "exiting", and then "job started" again with attempt 1.
+
+Tested on 2026-12-20 in a separate compose project:
+
+- Validation, five parallel requests with the same key, CSV content (Bangla, quotes, line breaks, end of the `to` day).
+- SIGTERM during a 30 MB upload: the second worker finished the job, one file, no leftover upload parts.
+- Heartbeat, duplicate message during a run, hard kill, crash loop, S3 errors, queue unavailable (503).
+- The whole export flow in a headless browser, including a page refresh and an api restart while polling.
+
+The hard kill test moved `heartbeatAt` back by hand and sent a new message, instead of waiting 5 minutes. A full 20-30 minute export was not run.
+
+### Decisions
+
+- On SIGTERM the worker updates the database before it makes the message visible again. The other way round, it could overwrite the status set by the next worker.
+- A worker claims a job with one atomic update. It can take a `processing` job only when the heartbeat is older than 3 minutes. `attempts` shows which claim is current, so no extra column was needed.
+- An idle worker finishes its last long poll on SIGTERM (up to 20 s). Cutting the poll off made LocalStack hand a message to the closed connection, and the message then stayed hidden for 5 minutes.
+- A job whose worker died three times is marked `failed` when it is picked up again.
+- Dates are UTC, and the whole `to` day is included.
+- The CSV starts with a byte order mark, so Excel shows Bangla text correctly.
+
+### Known limits
+
+- The home page loads every note. With 3000 notes of 10 KB each it was 63 MB and very slow. 1200 short notes were fine (0.8 MB).
+- Until the sweeper exists (Phase 4), a job whose message is lost stays `pending` or `processing`.
+
+## Approved changes to the spec
+
+Found while reviewing the spec and approved on 2026-12-20. They replace what the spec says.
+
+| Phase | Problem | Change |
 |---|---|---|
-| All | Node 20 reached end of life in April 2026 | Use Node 24 |
-| 2 | Next.js closes idle connections after 5 s, but the ALB keeps them for 60 s, which can cause random 502s | Set `KEEP_ALIVE_TIMEOUT=65000` for web |
-| 3 | Newer LocalStack images need an auth token | Pin `4.12`, after checking that it runs without a token |
-| 3 | On SIGTERM the message is released before the job is `pending`, so the old worker can overwrite the new worker's status | Stop upload and heartbeat, set `pending` and `attempts - 1`, then visibility 0, then exit |
-| 3 | A duplicate message for a `processing` job can make two workers run it | Claim jobs with an atomic update and a new `workerId` column; delete the duplicate if the heartbeat is fresh |
+| All | Node 20 reached end of life in April 2026, and AWS SDK versions published after the first week of January 2027 need Node 22 or newer | Use Node 24 |
+| Web | Next.js closes idle connections after 5 s, but the ALB keeps them for 60 s, which can cause random 502s | Set `KEEP_ALIVE_TIMEOUT=65000` for web |
 | 3 | Every release during a deploy counts as a receive, so `maxReceiveCount: 5` can send good messages to the DLQ | Raise it to 20 |
-| 3 | A running long poll can delay shutdown by up to 20 s | Abort the poll on SIGTERM |
-| 3 | The export could miss notes created during the `to` day | Include the whole `to` day |
-| 3, 4 | A worker that keeps crashing never reaches the error handler, so the job is retried forever | Mark the job `failed` at claim time and in the sweeper when `attempts >= 3` |
+| 3 | `crypto.randomUUID()` does not exist on plain http sites other than localhost, so Export would break on an ALB without a certificate | Build the UUID with `crypto.getRandomValues` there |
+| 3 | A 20-30 minute export is not needed for now | Local default `EXPORT_ROW_DELAY_MS=100`: 1200 notes take about 2 minutes |
+| 4 | The sweeper could re-send a job that keeps crashing its worker | Mark it `failed` in the sweeper too when `attempts >= 3` |
 | 4 | The sweeper re-sends waiting jobs every 2 minutes | Update `updatedAt` on each re-send |
 | 4 | With Prisma's connection pool, lock and unlock can use different connections | Use `pg_try_advisory_xact_lock` inside a transaction |
 | 5 | The migration runs before the new task definition exists, so it would use the old image | Render, register, migrate, then deploy |

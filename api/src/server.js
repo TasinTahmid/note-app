@@ -1,10 +1,11 @@
-// API entrypoint. The worker (Phase 3) will be a separate entrypoint in this codebase.
+// API entrypoint. The worker has its own entrypoint: worker.js.
 import express from 'express';
 import { config } from './lib/config.js';
 import { logger } from './lib/logger.js';
 import { prisma } from './lib/db.js';
 import { closeHttpServer, onShutdown } from './lib/shutdown.js';
 import { healthRouter } from './routes/health.js';
+import { exportsRouter } from './routes/exports.js';
 import { notesRouter } from './routes/notes.js';
 
 // Must be shorter than the ECS stopTimeout (30s): after that ECS sends SIGKILL.
@@ -33,6 +34,7 @@ app.use(express.json());
 
 app.use('/api/health', healthRouter);
 app.use('/api/notes', notesRouter);
+app.use('/api/exports', exportsRouter);
 
 app.use((req, res) => {
   res.status(404).json({ error: 'not found' });

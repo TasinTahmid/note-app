@@ -29,6 +29,14 @@ export const config = Object.freeze({
   serviceName,
   port: integer('PORT', 4000),
   databaseUrl: required('DATABASE_URL'),
+  awsRegion: required('AWS_REGION'),
+  sqsQueueUrl: required('SQS_QUEUE_URL'),
+  s3Bucket: required('S3_BUCKET'),
+  // Local only (LocalStack). Unset on AWS, where the SDK uses the real endpoints.
+  awsEndpointUrl: process.env.AWS_ENDPOINT_URL || undefined,
+  s3PublicEndpoint: process.env.S3_PUBLIC_ENDPOINT || undefined,
+  // Simulation knob: sleep this long per exported row to make an export slow.
+  exportRowDelayMs: integer('EXPORT_ROW_DELAY_MS', 0),
   // Baked into the image at build time (see Dockerfile).
   appVersion: process.env.APP_VERSION || 'dev',
 });

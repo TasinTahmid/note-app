@@ -1,4 +1,4 @@
-// Graceful shutdown, shared by the api and the worker (Phase 3).
+// Graceful shutdown, shared by the api and the worker.
 // ECS sends SIGTERM, waits stopTimeout, then sends SIGKILL.
 import { logger } from './logger.js';
 

@@ -1,5 +1,5 @@
 # ---- Stage 1: install dependencies and build ----
-FROM node:20-alpine AS build
+FROM node:24-alpine AS build
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 # Copy manifests first: this layer stays cached until dependencies change.
@@ -9,7 +9,7 @@ COPY . .
 RUN npm run build
 
 # ---- Stage 2: runtime image ----
-FROM node:20-alpine
+FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
@@ -22,6 +22,9 @@ COPY --from=build --chown=node:node /app/public ./public
 # Listen on all interfaces, otherwise the ALB cannot reach the container.
 ENV HOSTNAME=0.0.0.0
 ENV PORT=3000
+# Keep idle connections open longer than the ALB does (60s). Next.js closes them
+# after 5s by default, and the ALB then returns random 502s.
+ENV KEEP_ALIVE_TIMEOUT=65000
 
 # Read at runtime by the footer and /healthz. Declared last so that a new
 # version does not invalidate the layers above.

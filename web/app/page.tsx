@@ -1,5 +1,6 @@
 import { AddNoteForm } from './components/AddNoteForm';
 import { DeleteNoteButton } from './components/DeleteNoteButton';
+import { ExportPanel } from './components/ExportPanel';
 import { getNotes } from './lib/api';
 
 // Formatted on the server with a fixed time zone, so the output does not depend
@@ -18,6 +19,7 @@ export default async function HomePage() {
     <>
       <h1>Notes</h1>
       <AddNoteForm />
+      <ExportPanel />
 
       {notes === null && (
         <p className="notice" role="alert">

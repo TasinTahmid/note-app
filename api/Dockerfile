@@ -1,10 +1,10 @@
 # One image, three commands:
 #   node src/server.js          -> api (default)
-#   node src/worker.js          -> worker (Phase 3)
+#   node src/worker.js          -> worker
 #   npx prisma migrate deploy   -> database migration
 
 # ---- Stage 1: install dependencies and generate the Prisma client ----
-FROM node:20-alpine AS build
+FROM node:24-alpine AS build
 WORKDIR /app
 # Prisma checks the installed OpenSSL version to pick the right engine binary.
 RUN apk add --no-cache openssl
@@ -15,7 +15,7 @@ COPY prisma ./prisma
 RUN npx prisma generate
 
 # ---- Stage 2: runtime image ----
-FROM node:20-alpine
+FROM node:24-alpine
 WORKDIR /app
 RUN apk add --no-cache openssl
 ENV NODE_ENV=production

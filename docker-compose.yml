@@ -16,6 +16,23 @@ services:
       timeout: 3s
       retries: 15
 
+  # Fake SQS and S3. Pinned: newer images need a LocalStack auth token.
+  # Queues and files are lost when this container is recreated.
+  localstack:
+    image: localstack/localstack:4.12
+    environment:
+      SERVICES: sqs,s3
+    ports:
+      - "4566:4566" # the browser downloads CSV files from here
+    volumes:
+      - ./scripts/localstack-init.sh:/etc/localstack/init/ready.d/init.sh:ro
+    healthcheck:
+      # Healthy only after the init script succeeded, so the queue and bucket exist.
+      test: ["CMD-SHELL", "curl -s localhost:4566/_localstack/init/ready | grep -q SUCCESSFUL"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
   # One-shot: applies migrations and exits. In CI/CD this is a one-off ECS task.
   migrate:
     image: notes-api:local
@@ -37,17 +54,46 @@ services:
     platform: linux/amd64
     command: ["node", "src/server.js"]
     environment:
+      <<: &app-env
+        DATABASE_URL: *database-url
+        AWS_REGION: us-east-1
+        SQS_QUEUE_URL: http://localstack:4566/000000000000/notes-exports
+        S3_BUCKET: notes-exports
+        AWS_ENDPOINT_URL: http://localstack:4566
+        # The browser cannot resolve "localstack", so download links use this address.
+        S3_PUBLIC_ENDPOINT: http://localhost:4566
+        # LocalStack accepts any keys. On ECS there are none: the task IAM role is used.
+        AWS_ACCESS_KEY_ID: test
+        AWS_SECRET_ACCESS_KEY: test
       PORT: "4000"
-      DATABASE_URL: *database-url
     depends_on:
       migrate:
         condition: service_completed_successfully
+      localstack:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/api/health"]
       interval: 5s
       timeout: 3s
       retries: 5
     stop_grace_period: 30s # same as the ECS stopTimeout for the api
+
+  # Same image as the api, different command. No port: it only calls SQS, S3 and the database.
+  worker:
+    image: notes-api:local
+    build: *api-build
+    platform: linux/amd64
+    command: ["node", "src/worker.js"]
+    environment:
+      <<: *app-env
+      # Slow on purpose: 1200 seeded notes x 100 ms = about 2 minutes.
+      EXPORT_ROW_DELAY_MS: ${EXPORT_ROW_DELAY_MS:-100}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      localstack:
+        condition: service_healthy
+    stop_grace_period: 120s # same as the ECS stopTimeout for the worker
 
   web:
     image: notes-web:local

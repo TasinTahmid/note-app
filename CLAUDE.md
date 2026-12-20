@@ -19,7 +19,7 @@ A learning project for zero-downtime deployments on AWS ECS Fargate. The app sta
 - Never create or change real AWS resources. Only write code, config, templates and docs.
 - Do not commit or push unless the user asks.
 - Ask before adding a library that the spec does not list.
-- Items under "Proposed changes to the spec" in `PROGRESS.md` need the user's approval before they are applied.
+- "Approved changes to the spec" in `PROGRESS.md` override the spec.
 - Backend: plain JavaScript with ES modules. Frontend: TypeScript.
 - API responses stay backward compatible: add fields, never rename or remove them.
 - Never run `docker compose down -v` without asking. It deletes the local database.

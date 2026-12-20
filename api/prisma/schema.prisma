@@ -16,3 +16,28 @@ model Note {
   // Used by "newest first" listing now, and by the date-range export in Phase 3.
   @@index([createdAt])
 }
+
+enum ExportStatus {
+  pending
+  processing
+  done
+  failed
+}
+
+model ExportJob {
+  id             String       @id @default(uuid())
+  // Both dates are stored as midnight UTC. The export includes the whole toDate day.
+  fromDate       DateTime
+  toDate         DateTime
+  status         ExportStatus @default(pending)
+  // Unique, so the same request sent twice cannot create two jobs.
+  idempotencyKey String       @unique
+  attempts       Int          @default(0)
+  // Updated every minute while a worker runs the job. An old value means the worker died.
+  heartbeatAt    DateTime?
+  s3Key          String?
+  rowCount       Int?
+  error          String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+}
