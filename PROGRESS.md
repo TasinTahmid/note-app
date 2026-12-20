@@ -7,7 +7,7 @@ The full specification is in [docs/PROJECT_SPEC.md](docs/PROJECT_SPEC.md).
 - [x] **Phase 1:** Scaffold + Express api (notes CRUD, health, graceful shutdown, keepAlive settings) + Prisma + Postgres + migrate service in compose
 - [x] **Phase 2:** Next.js frontend (SSR list, add, delete, /healthz, footer versions, ChunkLoadError reload) + nginx proxy in compose
 - [x] **Phase 3:** Async export: LocalStack, `POST /api/exports` with Idempotency-Key, worker with heartbeat, streaming CSV to S3, graceful release, simulation knob, export UI
-- [ ] **Phase 4:** Sweeper + retry/failed handling + seed script + health-loop script
+- [x] **Phase 4:** Sweeper + retry/failed handling + seed script + health-loop script
 - [ ] **Phase 5:** Dockerfiles review + ECS task definition templates + GitHub Actions workflows
 - [ ] **Phase 6:** README with architecture, AWS checklist, IAM, lifecycle rules, settings explanation and the full test plan
 
@@ -99,7 +99,7 @@ Also tested: the page while the api is down, replacing the web container behind 
 
 ```powershell
 docker compose up --build -d
-docker compose exec api node scripts/seed.js 1200   # added in Phase 4
+docker compose exec api node scripts/seed.js 1200
 docker compose logs -f worker
 ```
 
@@ -132,7 +132,43 @@ The hard kill test moved `heartbeatAt` back by hand and sent a new message, inst
 ### Known limits
 
 - The home page loads every note. With 3000 notes of 10 KB each it was 63 MB and very slow. 1200 short notes were fine (0.8 MB).
-- Until the sweeper exists (Phase 4), a job whose message is lost stays `pending` or `processing`.
+
+## Phase 4 notes
+
+### What was built
+
+- `api/src/jobs/sweeper.js`, started by the worker: every 2 minutes it queues stuck jobs again and fails jobs without attempts left.
+- `api/scripts/seed.js`: adds N notes spread over the last 30 days.
+- `scripts/health-loop.sh`: requests a URL every 0.2 s and counts everything that is not 200.
+
+### Test commands
+
+```powershell
+docker compose exec api node scripts/seed.js 1200
+```
+
+The health loop is a bash script. On Windows, run it in Git Bash:
+
+```bash
+./scripts/health-loop.sh http://localhost:8080/api/health
+```
+
+To see the sweeper work, create a job without a message. It is queued again within about 2 minutes:
+
+```powershell
+docker compose exec postgres psql -U notes -d notes -c "insert into \"ExportJob\"(id, \"fromDate\", \"toDate\", \"idempotencyKey\", \"updatedAt\") values ('demo', current_date, current_date, 'demo', now() - interval '1 day')"
+docker compose logs -f worker
+```
+
+Tested on 2026-12-20: a lost message, a dead worker, a job without attempts left, a job too young to sweep, and a lock held by another session.
+
+### Decisions
+
+- The sweeper marks jobs in a short transaction and sends the messages after it, so a slow queue never holds the lock.
+
+### Known limits
+
+- `npm audit` reports 4 high findings in `api`, all inside the Prisma command line tool. That tool does not handle user requests. The fix is Prisma 7, a breaking change, so it was not applied.
 
 ## Approved changes to the spec
 

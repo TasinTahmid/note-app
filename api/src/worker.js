@@ -5,6 +5,7 @@
 // writes to a job while it still owns that claim.
 import { setTimeout as sleep } from 'node:timers/promises';
 import { exportCsv } from './jobs/exportCsv.js';
+import { startSweeper } from './jobs/sweeper.js';
 import { config } from './lib/config.js';
 import { prisma } from './lib/db.js';
 import { logger } from './lib/logger.js';
@@ -210,6 +211,7 @@ try {
 logger.info('worker started', { exportRowDelayMs: config.exportRowDelayMs });
 
 const loop = run();
+const sweeper = startSweeper(MAX_ATTEMPTS);
 
 // Graceful shutdown: release the current job, start no new poll, then exit.
 // An idle worker first lets its running poll end (up to 20s). Cutting it off is
@@ -217,6 +219,6 @@ const loop = run();
 // stays hidden until the visibility timeout ends.
 onShutdown(async () => {
   stopping.abort();
-  await loop;
+  await Promise.all([loop, sweeper.stop()]);
   await prisma.$disconnect();
 }, SHUTDOWN_TIMEOUT_MS);
